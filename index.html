@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#080d20">
+<title>GALAXY 100 — Retro Space Shooter</title>
+<style>
+:root{color-scheme:dark;--cyan:#69f5ff;--pink:#ff5dba;--gold:#ffd76b}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#050817;color:#eaf7ff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;touch-action:none}
+body{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 20%,#17244b 0,#080d20 48%,#03050d 100%)}
+#shell{position:relative;width:min(100vw,56.25vh);height:min(100vh,177.78vw);max-width:520px;max-height:925px;aspect-ratio:9/16;background:#05091a;border:1px solid #26365d;box-shadow:0 0 40px #1c5b9b44;overflow:hidden}
+canvas{display:block;width:100%;height:100%;background:transparent}
+#hud{position:absolute;inset:0 0 auto;display:flex;justify-content:space-between;gap:6px;padding:10px 12px;pointer-events:none;text-shadow:0 2px 6px #000;font-weight:800;font-size:clamp(10px,2.6vw,14px)}
+.hudbox{background:#07142bcc;border:1px solid #4a7e9b66;border-radius:8px;padding:5px 8px;min-width:0}
+#bottom{position:absolute;bottom:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:end;pointer-events:none}
+#status{font-size:11px;color:#b8d5ee;text-shadow:0 1px 5px #000}
+#fire{pointer-events:auto;border:1px solid #8ffaff;background:#0c6688aa;color:white;border-radius:50%;width:68px;height:68px;font-weight:900;box-shadow:0 0 22px #00d9ff55}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;background:#030817d9;padding:22px;text-align:center}
+.panel{width:100%;max-width:390px;background:linear-gradient(160deg,#122449f2,#080e22f5);border:1px solid #5c9ab8;border-radius:18px;padding:24px 18px;box-shadow:0 0 35px #00c8ff22}
+h1{font-size:clamp(29px,8vw,44px);line-height:1;margin:4px 0 8px;letter-spacing:2px;color:#8ffaff;text-shadow:0 0 18px #00cfff88}
+.sub{color:#b4c9e8;font-size:13px;line-height:1.6;margin:10px 0 18px}
+button{font:inherit;cursor:pointer}
+.mainbtn{border:0;border-radius:10px;padding:13px 22px;background:linear-gradient(90deg,#00b9db,#476bff);color:white;font-weight:900;width:100%;box-shadow:0 6px 18px #006eff44}
+.smallbtn{margin-top:10px;border:1px solid #55799a;background:#0c1832;color:#cdeaff;border-radius:9px;padding:9px 12px}
+#mobileHint{font-size:11px;color:#89a8c8;margin-top:14px}
+.hidden{display:none!important}
+#touchpad{position:absolute;left:12px;bottom:20px;width:112px;height:112px;border-radius:50%;border:1px solid #70dfff55;background:#09234b55;pointer-events:auto;display:none}
+#touchpad:after{content:"MOVE";position:absolute;inset:0;display:grid;place-items:center;color:#bdefff88;font-size:11px;font-weight:800}
+@media(pointer:coarse){#touchpad{display:block}}
+</style>
+</head>
+<body>
+<div id="shell">
+<canvas id="game" width="450" height="800" aria-label="GALAXY 100 게임 화면"></canvas>
+<div id="hud">
+ <div class="hudbox">STAGE <span id="stage">001</span>/100</div>
+ <div class="hudbox">SCORE <span id="score">000000</span></div>
+ <div class="hudbox">LIFE <span id="life">♥♥♥</span></div>
+</div>
+<div id="bottom"><div id="status">WEAPON Lv.1 · 적기 잔여 <span id="remaining">0</span></div><button id="fire">FIRE</button></div>
+<div id="touchpad"></div>
+<div id="overlay">
+ <div class="panel" id="panel">
+  <h1>GALAXY 100</h1>
+  <div style="color:#ffd76b;font-weight:900;letter-spacing:3px">RETRO SPACE SHOOTER</div>
+  <p class="sub">100개의 전투 구역을 돌파하라!<br>적기를 전부 격파해야 다음 스테이지로 이동한다.<br>10개 구역마다 강력한 보스가 등장한다.</p>
+  <button class="mainbtn" id="start">GAME START</button>
+  <button class="smallbtn" id="resume" style="display:none">이어하기</button>
+  <div id="mobileHint">PC: ← → 또는 A / D 이동 · SPACE 발사<br>모바일: 화면을 드래그해 이동 · FIRE 버튼</div>
+ </div>
+</div>
+</div>
+<script>
+(()=>{
+'use strict';
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const $=id=>document.getElementById(id);
+const W=450,H=800;
+let state='menu',stage=1,score=0,lives=3,weapon=1,player,bullets=[],enemyBullets=[],enemies=[],items=[],particles=[],stars=[];
+let keys={},pointer=null,fireHeld=false,lastShot=0,spawnQueue=[],stageBanner=0,boss=null,stageCleared=0,invuln=0;
+let best=Number(localStorage.getItem('galaxy100-best')||0);
+for(let i=0;i<95;i++)stars.push({x:Math.random()*W,y:Math.random()*H,s:.5+Math.random()*2,v:20+Math.random()*75});
+const rand=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+function resetPlayer(){player={x:W/2,y:H-105,w:34,h:38,speed:310};}
+function updateHud(){
+ $('stage').textContent=String(stage).padStart(3,'0');$('score').textContent=String(score).padStart(6,'0');
+ $('life').textContent='♥'.repeat(lives)+'♡'.repeat(Math.max(0,3-lives));$('remaining').textContent=enemies.length+spawnQueue.length+(boss?1:0);
+ $('status').textContent=`WEAPON Lv.${weapon} · 적기 잔여 ${enemies.length+spawnQueue.length+(boss?1:0)}`;
+}
+function startGame(continuing=false){
+ if(!continuing){stage=1;score=0;lives=3;weapon=1;best=Number(localStorage.getItem('galaxy100-best')||0);}
+ resetPlayer();bullets=[];enemyBullets=[];enemies=[];items=[];particles=[];boss=null;state='playing';$('overlay').classList.add('hidden');beginStage();
+}
+function beginStage(){
+ bullets=[];enemyBullets=[];enemies=[];items=[];boss=null;stageBanner=2.2;
+ const count=Math.min(5+Math.floor(stage*1.05),34);
+ spawnQueue=[];
+ if(stage%10===0){spawnQueue.push({boss:true});}
+ else for(let i=0;i<count;i++)spawnQueue.push({type:enemyType(),delay:.45+i*.34});
+ stageCleared=0;updateHud();
+}
+function enemyType(){let n=Math.random();if(stage<5)return 0;if(n<.25)return 0;if(n<.43)return 1;if(n<.61)return 2;if(n<.76)return 3;if(n<.88)return 4;if(n<.96)return 5;return 6;}
+function spawnEnemy(type){
+ const scale=1+stage*.018;
+ let e={x:rand(45,W-45),y:-35,w: type===2?42:30,h:type===2?38:28,hp:1+Math.floor(stage/13),maxhp:1+Math.floor(stage/13),type,age:0,speed:(55+stage*1.4)*scale,phase:rand(0,6.28),shoot:rand(1.2,3)};
+ if(type===1)e.speed*=1.6;if(type===2)e.hp+=2,e.maxhp=e.hp;if(type===4)e.shoot*=.65;
+ enemies.push(e);
+}
+function spawnBoss(){
+ const hp=65+stage*9;
+ boss={x:W/2,y:115,w:118,h:82,hp,maxhp:hp,age:0,shoot:.7,phase:0};
+}
+function shootPlayer(){
+ const now=performance.now();if(now-lastShot<Math.max(90,270-weapon*28))return;lastShot=now;
+ const spread=weapon>=3?[-.16,0,.16]:[0];
+ for(const a of spread)bullets.push({x:player.x,y:player.y-23,vx:Math.sin(a)*220,vy:-570,damage:1+(weapon>=4?1:0),r:4});
+}
+function burst(x,y,color,n=10){for(let i=0;i<n;i++){let a=Math.random()*Math.PI*2,s=rand(35,210);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.65),max:.65,color,size:rand(2,5)});}}
+function dropItem(x,y){if(Math.random()<.13)items.push({x,y,vy:70,type:Math.random()<.75?'power':'life'});}
+function hitPlayer(){
+ if(invuln>0)return;lives--;invuln=1.6;burst(player.x,player.y,'#7ef8ff',20);
+ if(lives<=0){state='over';best=Math.max(best,score);localStorage.setItem('galaxy100-best',best);showPanel('GAME OVER',`최종 도달 STAGE ${stage}<br>점수 ${score.toLocaleString()}<br>최고 점수 ${best.toLocaleString()}`,'RETRY');}
+ updateHud();
+}
+function damageEnemy(e,d){e.hp-=d;if(e.hp<=0){score+=100+stage*8;burst(e.x,e.y,['#ff8a75','#ffcf70','#bd8aff','#70f6ff'][e.type%4],13);dropItem(e.x,e.y);enemies=enemies.filter(v=>v!==e);}}
+function damageBoss(d){boss.hp-=d; if(boss.hp<=0){score+=5000+stage*100;burst(boss.x,boss.y,'#ffcf70',65);boss=null;stageCleared=1;}}
+function nextStage(){if(stage>=100){state='win';localStorage.setItem('galaxy100-best',Math.max(best,score));showPanel('GALAXY SAVED!',`축하합니다! 100개 스테이지를 모두 돌파했습니다.<br>최종 점수 ${score.toLocaleString()}`,'PLAY AGAIN');return;}stage++;if(stage%10===1)weapon=Math.min(5,weapon+1);beginStage();}
+function showPanel(title,desc,btn){$('panel').innerHTML=`<h1>${title}</h1><p class="sub">${desc}</p><button class="mainbtn" id="again">${btn}</button><div id="mobileHint">PC: 방향키 또는 A / D 이동 · SPACE 발사<br>모바일: 화면 드래그 · FIRE 버튼</div>`;$('overlay').classList.remove('hidden');$('again').onclick=()=>startGame(false);}
+function update(dt){
+ stars.forEach(s=>{s.y+=s.v*dt;if(s.y>H){s.y=0;s.x=Math.random()*W;}});
+ if(state!=='playing')return;
+ if(keys.ArrowLeft||keys.a||keys.A)player.x-=player.speed*dt;
+ if(keys.ArrowRight||keys.d||keys.D)player.x+=player.speed*dt;
+ if(pointer){player.x+=(pointer.x-player.x)*Math.min(1,dt*12);}
+ player.x=clamp(player.x,22,W-22);
+ if(keys[' ']||fireHeld)shootPlayer();
+ if(invuln>0)invuln-=dt;
+ if(stageBanner>0)stageBanner-=dt;
+ for(let i=spawnQueue.length-1;i>=0;i--){let q=spawnQueue[i];if(q.boss){spawnBoss();spawnQueue.splice(i,1);}else{q.delay-=dt;if(q.delay<=0){spawnEnemy(q.type);spawnQueue.splice(i,1);}}}
+ bullets.forEach(b=>{b.x+=b.vx*dt;b.y+=b.vy*dt;});bullets=bullets.filter(b=>b.y>-20&&b.x>-20&&b.x<W+20);
+ enemyBullets.forEach(b=>{b.x+=b.vx*dt;b.y+=b.vy*dt;});enemyBullets=enemyBullets.filter(b=>b.y<H+20&&b.x>-20&&b.x<W+20);
+ enemies.forEach(e=>{
+  e.age+=dt;e.y+=e.speed*dt;
+  if(e.type===1)e.x+=Math.sin(e.age*4+e.phase)*125*dt;
+  else if(e.type===3)e.x+=Math.sin(e.age*2.5+e.phase)*85*dt;
+  else if(e.type===5)e.x+=(player.x-e.x)*dt*.18;
+  e.x=clamp(e.x,20,W-20);e.shoot-=dt;
+  if(e.shoot<=0&&e.y>15&&e.y<H-220){let dx=player.x-e.x,dy=player.y-e.y,l=Math.hypot(dx,dy)||1,v=105+stage*2;enemyBullets.push({x:e.x,y:e.y+10,vx:dx/l*v*.55,vy:dy/l*v,r:5});e.shoot=rand(1.5,3.2)*Math.max(.48,1-stage*.004);}
+  if(e.y>H+30){e.y=-20;e.x=rand(30,W-30);}
+  if(Math.abs(e.x-player.x)<22&&Math.abs(e.y-player.y)<25)hitPlayer();
+ });
+ if(boss){boss.age+=dt;boss.x=W/2+Math.sin(boss.age*.85)*135;boss.y=105+Math.sin(boss.age*1.7)*16;boss.shoot-=dt;if(boss.shoot<=0){for(let j=-2;j<=2;j++)enemyBullets.push({x:boss.x+j*15,y:boss.y+32,vx:j*52,vy:190+stage*1.2,r:7});boss.shoot=Math.max(.32,.82-stage*.003);}if(Math.abs(boss.x-player.x)<58&&Math.abs(boss.y-player.y)<50)hitPlayer();}
+ bullets.forEach(b=>{
+  for(const e of [...enemies])if(Math.abs(b.x-e.x)<e.w*.55&&Math.abs(b.y-e.y)<e.h*.55){damageEnemy(e,b.damage);b.y=-100;break;}
+  if(boss&&Math.abs(b.x-boss.x)<boss.w*.5&&Math.abs(b.y-boss.y)<boss.h*.5){damageBoss(b.damage);b.y=-100;}
+ });
+ bullets=bullets.filter(b=>b.y>-50);
+ enemyBullets.forEach(b=>{if(Math.abs(b.x-player.x)<17+b.r&&Math.abs(b.y-player.y)<19+b.r){b.y=H+100;hitPlayer();}});
+ items.forEach(it=>{it.y+=it.vy*dt;if(Math.abs(it.x-player.x)<23&&Math.abs(it.y-player.y)<25){if(it.type==='power')weapon=Math.min(5,weapon+1);else lives=Math.min(5,lives+1);it.y=H+100;burst(it.x,it.y,'#ffe47b',8);}});
+ items=items.filter(i=>i.y<H+20);
+ particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.985;p.vy*=.985;p.life-=dt;});particles=particles.filter(p=>p.life>0);
+ if(!boss&&enemies.length===0&&spawnQueue.length===0){if(stageCleared===0){stageCleared=1;setTimeout(()=>{if(state==='playing'&&stageCleared===1){nextStage();}},950);}}
+ updateHud();
+}
+function drawShip(x,y,scale=1,color='#6cf7ff'){
+ ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);ctx.shadowBlur=18;ctx.shadowColor=color;ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(0,-25);ctx.lineTo(19,17);ctx.lineTo(5,12);ctx.lineTo(0,18);ctx.lineTo(-5,12);ctx.lineTo(-19,17);ctx.closePath();ctx.fill();ctx.fillStyle='#fff';ctx.fillRect(-3,-5,6,14);ctx.fillStyle='#ffb85c';ctx.fillRect(-4,19,8,10+Math.random()*7);ctx.restore();
+}
+function drawEnemy(e){ctx.save();ctx.translate(e.x,e.y);ctx.rotate(Math.PI);let colors=['#ff6c91','#ffc56b','#a98cff','#61f5ce','#ff8e55','#75aaff','#e88aff'];ctx.fillStyle=colors[e.type%colors.length];ctx.shadowBlur=12;ctx.shadowColor=ctx.fillStyle;ctx.beginPath();ctx.moveTo(0,-e.h/2);ctx.lineTo(e.w/2,e.h/2);ctx.lineTo(5,e.h/3);ctx.lineTo(0,e.h/2);ctx.lineTo(-5,e.h/3);ctx.lineTo(-e.w/2,e.h/2);ctx.closePath();ctx.fill();ctx.fillStyle='#fff';ctx.fillRect(-3,-4,6,8);ctx.restore();if(e.hp<e.maxhp){ctx.fillStyle='#472536';ctx.fillRect(e.x-15,e.y-e.h/2-8,30,3);ctx.fillStyle='#ff697d';ctx.fillRect(e.x-15,e.y-e.h/2-8,30*e.hp/e.maxhp,3);}}
+function drawBoss(){if(!boss)return;ctx.save();ctx.translate(boss.x,boss.y);ctx.shadowBlur=25;ctx.shadowColor='#ff4e9c';ctx.fillStyle='#b72e75';ctx.beginPath();ctx.moveTo(0,-42);ctx.lineTo(58,-12);ctx.lineTo(52,28);ctx.lineTo(20,39);ctx.lineTo(0,25);ctx.lineTo(-20,39);ctx.lineTo(-52,28);ctx.lineTo(-58,-12);ctx.closePath();ctx.fill();ctx.fillStyle='#ffd36b';ctx.fillRect(-34,-7,68,12);ctx.fillStyle='#fff';ctx.fillRect(-9,-4,18,6);ctx.restore();ctx.fillStyle='#46172e';ctx.fillRect(100,165,250,8);ctx.fillStyle='#ff4f9d';ctx.fillRect(100,165,250*boss.hp/boss.maxhp,8);ctx.strokeStyle='#ffc5e2';ctx.strokeRect(100,165,250,8);}
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#07142c');g.addColorStop(1,'#030713');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ stars.forEach(s=>{ctx.globalAlpha=.35+s.s*.25;ctx.fillStyle='#bdeaff';ctx.fillRect(s.x,s.y,s.s,s.s*2.2);});ctx.globalAlpha=1;
+ // distant planet
+ ctx.globalAlpha=.12;ctx.fillStyle='#5269c9';ctx.beginPath();ctx.arc(355,285,90,0,Math.PI*2);ctx.fill();ctx.globalAlpha=1;
+ enemies.forEach(drawEnemy);drawBoss();
+ bullets.forEach(b=>{ctx.shadowBlur=12;ctx.shadowColor='#72faff';ctx.fillStyle='#b9ffff';ctx.fillRect(b.x-2,b.y-9,4,14);});
+ enemyBullets.forEach(b=>{ctx.shadowBlur=10;ctx.shadowColor='#ff5b99';ctx.fillStyle='#ff9dbb';ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fill();});
+ items.forEach(it=>{ctx.fillStyle=it.type==='power'?'#ffe16b':'#ff7c9c';ctx.shadowBlur=12;ctx.shadowColor=ctx.fillStyle;ctx.beginPath();ctx.arc(it.x,it.y,10,0,Math.PI*2);ctx.fill();ctx.fillStyle='#202039';ctx.font='bold 13px sans-serif';ctx.textAlign='center';ctx.fillText(it.type==='power'?'P':'♥',it.x,it.y+5);});
+ particles.forEach(p=>{ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,p.size,p.size);});ctx.globalAlpha=1;
+ if(player&&(state==='playing'||state==='paused')){if(invuln<=0||Math.floor(performance.now()/90)%2===0)drawShip(player.x,player.y);}
+ if(stageBanner>0&&state==='playing'){ctx.textAlign='center';ctx.shadowBlur=18;ctx.shadowColor='#00dfff';ctx.fillStyle='#e6fdff';ctx.font='900 31px system-ui';ctx.fillText(stage%10===0?'BOSS BATTLE':`STAGE ${String(stage).padStart(3,'0')}`,W/2,H*.42);ctx.font='bold 12px system-ui';ctx.fillStyle='#8ccde9';ctx.fillText('DESTROY ALL ENEMIES',W/2,H*.42+27);}
+ if(state==='playing'&&stageCleared===1&&!boss&&enemies.length===0&&spawnQueue.length===0){ctx.fillStyle='#ffe17c';ctx.textAlign='center';ctx.font='bold 24px system-ui';ctx.fillText('STAGE CLEAR!',W/2,H*.48);}
+}
+let last=0;function loop(t){let dt=Math.min(.033,(t-last)/1000||0);last=t;update(dt);draw();requestAnimationFrame(loop);}requestAnimationFrame(loop);
+window.addEventListener('keydown',e=>{keys[e.key]=true;if([' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))e.preventDefault();if(e.key==='Escape'&&state==='playing'){state='paused';showPanel('PAUSED','잠시 쉬어가세요.','계속하기');$('again').onclick=()=>{$('overlay').classList.add('hidden');state='playing';};}});
+window.addEventListener('keyup',e=>keys[e.key]=false);
+function localPos(e){let r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*W/r.width,y:(e.clientY-r.top)*H/r.height};}
+canvas.addEventListener('pointerdown',e=>{pointer=localPos(e);canvas.setPointerCapture(e.pointerId);});
+canvas.addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')pointer=localPos(e);});
+canvas.addEventListener('pointerup',()=>{pointer=null;});
+$('touchpad').addEventListener('pointerdown',e=>{e.stopPropagation();pointer=player?{x:player.x,y:player.y}:null;});
+$('touchpad').addEventListener('pointermove',e=>{if(e.buttons&&player){let r=$('touchpad').getBoundingClientRect();pointer={x:clamp(player.x+(e.clientX-r.left-56)*2.3,22,W-22),y:player.y};}});
+$('touchpad').addEventListener('pointerup',()=>pointer=null);
+$('fire').addEventListener('pointerdown',e=>{e.preventDefault();fireHeld=true;});['pointerup','pointerleave','pointercancel'].forEach(ev=>$('fire').addEventListener(ev,()=>fireHeld=false));
+$('start').onclick=()=>startGame(false);
+if(localStorage.getItem('galaxy100-stage')){$('resume').style.display='block';$('resume').onclick=()=>{stage=clamp(Number(localStorage.getItem('galaxy100-stage'))||1,1,100);score=Number(localStorage.getItem('galaxy100-score'))||0;startGame(true);};}
+setInterval(()=>{if(state==='playing'){localStorage.setItem('galaxy100-stage',stage);localStorage.setItem('galaxy100-score',score);}},2000);
+updateHud();
+})();
+</script>
+</body></html>
